@@ -22,15 +22,11 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.Collections;
 
 public class MainActivity extends Activity {
 
@@ -44,18 +40,20 @@ public class MainActivity extends Activity {
             "waust.at", "dtscout", "dtscdn", "mrktmtrcs", "crwdcntrl", "vipcanais"
     };
 
-    private static final String VIP_BLOCK_STYLE =
-            "<style id=\"reels-vip-blocker\">" +
-            "#vipModal,.vip-modal-overlay,.vip-modal-content,#vipRecoveryHud,#embedBtn,#embedModal{" +
-            "display:none!important;visibility:hidden!important;opacity:0!important;" +
-            "pointer-events:none!important;width:0!important;height:0!important;z-index:-9999!important;" +
-            "}" +
-            "</style>";
-
-    private static final String VIP_BLOCK_SCRIPT =
-            "<script>" +
+    private static final String VIP_BLOCK_DOCUMENT_SCRIPT =
             "(function(){" +
+            "  if(location.hostname && location.hostname.indexOf('jmsoldera.github.io')!==-1) return;" +
+            "  function injectStyle(){" +
+            "    if(document.getElementById('reels-vip-blocker')) return;" +
+            "    var root=document.head||document.documentElement;" +
+            "    if(!root) return;" +
+            "    var s=document.createElement('style');" +
+            "    s.id='reels-vip-blocker';" +
+            "    s.textContent='#vipModal,.vip-modal-overlay,.vip-modal-content,#vipRecoveryHud,#embedBtn,#embedModal{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;width:0!important;height:0!important;z-index:-9999!important;}';" +
+            "    root.appendChild(s);" +
+            "  }" +
             "  function killVip(){" +
+            "    injectStyle();" +
             "    var m=document.getElementById('vipModal')||document.querySelector('.vip-modal-overlay');" +
             "    if(m){" +
             "      var c=m.querySelector('.vip-modal-close');" +
@@ -67,15 +65,20 @@ public class MainActivity extends Activity {
             "      m.style.setProperty('display','none','important');" +
             "    }" +
             "  }" +
-            "  killVip();" +
-            "  if(window.MutationObserver && document.documentElement){" +
-            "    try{" +
-            "      new MutationObserver(killVip).observe(document.documentElement,{attributes:true,childList:true,subtree:true});" +
-            "    }catch(e){}" +
+            "  if(document.documentElement){ killVip(); }" +
+            "  else { document.addEventListener('DOMContentLoaded', killVip); }" +
+            "  if(window.MutationObserver){" +
+            "    var obs=new MutationObserver(killVip);" +
+            "    var startObs=function(){" +
+            "      if(document.documentElement){" +
+            "        obs.observe(document.documentElement,{attributes:true,childList:true,subtree:true});" +
+            "      }" +
+            "    };" +
+            "    if(document.documentElement) startObs();" +
+            "    else document.addEventListener('DOMContentLoaded', startObs);" +
             "  }" +
-            "  setInterval(killVip,500);" +
-            "})();" +
-            "</script>";
+            "  setInterval(killVip, 600);" +
+            "})();";
 
     private FrameLayout rootLayout;
     private WebView webView;
@@ -134,6 +137,14 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
         webView.addJavascriptInterface(new TvBridge(), "AndroidTV");
 
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    VIP_BLOCK_DOCUMENT_SCRIPT,
+                    Collections.singleton("*")
+            );
+        }
+
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -145,12 +156,6 @@ public class MainActivity extends Activity {
                             new ByteArrayInputStream(new byte[0])
                     );
                 }
-
-                WebResourceResponse cleanPlayerHtml = interceptPlayerHtml(request);
-                if (cleanPlayerHtml != null) {
-                    return cleanPlayerHtml;
-                }
-
                 return super.shouldInterceptRequest(view, request);
             }
 
@@ -218,143 +223,6 @@ public class MainActivity extends Activity {
                 });
             }
         });
-    }
-
-    private WebResourceResponse interceptPlayerHtml(WebResourceRequest request) {
-        if (request == null || request.getUrl() == null) return null;
-        Uri uri = request.getUrl();
-        String host = uri.getHost();
-        if (host == null) return null;
-
-        String lowerHost = host.toLowerCase();
-        boolean isTargetPlayer = lowerHost.contains("playerembcanais.com")
-                || lowerHost.contains("embedcanaisdetv.xyz")
-                || lowerHost.contains("embcanais");
-        if (!isTargetPlayer) return null;
-
-        String path = uri.getPath();
-        if (path != null) {
-            String lowerPath = path.toLowerCase();
-            if (lowerPath.endsWith(".m3u8") || lowerPath.endsWith(".ts")
-                    || lowerPath.endsWith(".m4s") || lowerPath.endsWith(".mp4")
-                    || lowerPath.endsWith(".js") || lowerPath.endsWith(".css")
-                    || lowerPath.endsWith(".png") || lowerPath.endsWith(".jpg")
-                    || lowerPath.endsWith(".jpeg") || lowerPath.endsWith(".gif")
-                    || lowerPath.endsWith(".webp") || lowerPath.endsWith(".svg")
-                    || lowerPath.endsWith(".ico") || lowerPath.endsWith(".woff")
-                    || lowerPath.endsWith(".woff2") || lowerPath.endsWith(".ttf")
-                    || lowerPath.endsWith(".json") || lowerPath.endsWith(".map")) {
-                return null;
-            }
-        }
-
-        HttpURLConnection conn = null;
-        try {
-            URL url = new URL(uri.toString());
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setInstanceFollowRedirects(true);
-            conn.setConnectTimeout(8000);
-            conn.setReadTimeout(8000);
-
-            boolean hasUserAgent = false;
-            boolean hasReferer = false;
-            Map<String, String> reqHeaders = request.getRequestHeaders();
-            if (reqHeaders != null) {
-                for (Map.Entry<String, String> entry : reqHeaders.entrySet()) {
-                    String k = entry.getKey();
-                    if (k == null) continue;
-                    String lower = k.toLowerCase();
-                    if ("accept-encoding".equals(lower) || "host".equals(lower)) continue;
-                    if ("user-agent".equals(lower)) hasUserAgent = true;
-                    if ("referer".equals(lower)) hasReferer = true;
-                    conn.setRequestProperty(k, entry.getValue());
-                }
-            }
-
-            if (!hasUserAgent) {
-                conn.setRequestProperty("User-Agent",
-                        "Mozilla/5.0 (Linux; Android 12; SmartTV) AppleWebKit/537.36 " +
-                        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
-            }
-            if (!hasReferer) {
-                conn.setRequestProperty("Referer", "https://embedcanaisdetv.xyz/");
-            }
-
-            String cookie = CookieManager.getInstance().getCookie(uri.toString());
-            if (cookie != null && !cookie.isEmpty()) {
-                conn.setRequestProperty("Cookie", cookie);
-            }
-
-            int code = conn.getResponseCode();
-            String contentType = conn.getContentType();
-            if (code != 200 || contentType == null || !contentType.toLowerCase().contains("text/html")) {
-                return null;
-            }
-
-            InputStream in = conn.getInputStream();
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
-            int len;
-            while ((len = in.read(buf)) != -1) {
-                baos.write(buf, 0, len);
-            }
-            in.close();
-
-            String html = new String(baos.toByteArray(), StandardCharsets.UTF_8);
-
-            String lowerHtml = html.toLowerCase();
-            int headIdx = lowerHtml.indexOf("<head");
-            if (headIdx != -1) {
-                int headClose = lowerHtml.indexOf(">", headIdx);
-                if (headClose != -1) {
-                    html = html.substring(0, headClose + 1) + VIP_BLOCK_STYLE + html.substring(headClose + 1);
-                } else {
-                    html = VIP_BLOCK_STYLE + html;
-                }
-            } else {
-                html = VIP_BLOCK_STYLE + html;
-            }
-
-            lowerHtml = html.toLowerCase();
-            int bodyEnd = lowerHtml.lastIndexOf("</body>");
-            if (bodyEnd != -1) {
-                html = html.substring(0, bodyEnd) + VIP_BLOCK_SCRIPT + html.substring(bodyEnd);
-            } else {
-                html = html + VIP_BLOCK_SCRIPT;
-            }
-
-            Map<String, String> respHeaders = new HashMap<>();
-            Map<String, List<String>> rawHeaders = conn.getHeaderFields();
-            if (rawHeaders != null) {
-                for (Map.Entry<String, List<String>> h : rawHeaders.entrySet()) {
-                    String hk = h.getKey();
-                    if (hk == null || h.getValue() == null || h.getValue().isEmpty()) continue;
-                    String lowerHk = hk.toLowerCase();
-                    if ("content-encoding".equals(lowerHk)
-                            || "content-length".equals(lowerHk)
-                            || "transfer-encoding".equals(lowerHk)
-                            || "content-security-policy".equals(lowerHk)
-                            || "content-security-policy-report-only".equals(lowerHk)
-                            || "x-frame-options".equals(lowerHk)) {
-                        continue;
-                    }
-                    respHeaders.put(hk, h.getValue().get(0));
-                }
-            }
-
-            return new WebResourceResponse(
-                    "text/html",
-                    "UTF-8",
-                    200,
-                    "OK",
-                    respHeaders,
-                    new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8))
-            );
-        } catch (Exception ignored) {
-            return null;
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
     }
 
     private boolean isBlockedAdUri(Uri uri) {
