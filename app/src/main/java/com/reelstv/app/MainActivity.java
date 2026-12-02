@@ -52,32 +52,18 @@ public class MainActivity extends Activity {
             "    s.textContent='#vipModal,.vip-modal-overlay,.vip-modal-content,#vipRecoveryHud,#embedBtn,#embedModal{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;width:0!important;height:0!important;z-index:-9999!important;}';" +
             "    root.appendChild(s);" +
             "  }" +
-            "  function killVip(){" +
+            "  function closeVip(){" +
             "    injectStyle();" +
-            "    var m=document.getElementById('vipModal')||document.querySelector('.vip-modal-overlay');" +
-            "    if(m){" +
+            "    var m=document.getElementById('vipModal');" +
+            "    if(m && m.classList.contains('is-visible')){" +
             "      var c=m.querySelector('.vip-modal-close');" +
-            "      if(c && (m.classList.contains('is-visible') || m.getAttribute('aria-hidden')==='false')){" +
-            "        try{c.click();}catch(e){}" +
-            "      }" +
+            "      if(c){try{c.click();}catch(e){}}" +
             "      m.classList.remove('is-visible');" +
-            "      m.setAttribute('aria-hidden','true');" +
-            "      m.style.setProperty('display','none','important');" +
             "    }" +
             "  }" +
-            "  if(document.documentElement){ killVip(); }" +
-            "  else { document.addEventListener('DOMContentLoaded', killVip); }" +
-            "  if(window.MutationObserver){" +
-            "    var obs=new MutationObserver(killVip);" +
-            "    var startObs=function(){" +
-            "      if(document.documentElement){" +
-            "        obs.observe(document.documentElement,{attributes:true,childList:true,subtree:true});" +
-            "      }" +
-            "    };" +
-            "    if(document.documentElement) startObs();" +
-            "    else document.addEventListener('DOMContentLoaded', startObs);" +
-            "  }" +
-            "  setInterval(killVip, 600);" +
+            "  injectStyle();" +
+            "  document.addEventListener('DOMContentLoaded', closeVip);" +
+            "  setInterval(closeVip, 1000);" +
             "})();";
 
     private FrameLayout rootLayout;
