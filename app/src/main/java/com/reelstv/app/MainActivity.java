@@ -44,26 +44,36 @@ public class MainActivity extends Activity {
             "waust.at", "dtscout", "dtscdn", "mrktmtrcs", "crwdcntrl", "vipcanais"
     };
 
-    private static final String VIP_BLOCK_INJECTION =
-            "<style>" +
-            "#vipModal,.vip-modal-overlay,#vipRecoveryHud,#embedBtn,#embedModal{" +
-            "display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;" +
+    private static final String VIP_BLOCK_STYLE =
+            "<style id=\"reels-vip-blocker\">" +
+            "#vipModal,.vip-modal-overlay,.vip-modal-content,#vipRecoveryHud,#embedBtn,#embedModal{" +
+            "display:none!important;visibility:hidden!important;opacity:0!important;" +
+            "pointer-events:none!important;width:0!important;height:0!important;z-index:-9999!important;" +
             "}" +
-            "</style>" +
+            "</style>";
+
+    private static final String VIP_BLOCK_SCRIPT =
             "<script>" +
             "(function(){" +
-            "  function hideVip(){" +
-            "    var m=document.getElementById('vipModal');" +
+            "  function killVip(){" +
+            "    var m=document.getElementById('vipModal')||document.querySelector('.vip-modal-overlay');" +
             "    if(m){" +
             "      var c=m.querySelector('.vip-modal-close');" +
-            "      if(c && m.classList.contains('is-visible')){try{c.click();}catch(e){}}" +
+            "      if(c && (m.classList.contains('is-visible') || m.getAttribute('aria-hidden')==='false')){" +
+            "        try{c.click();}catch(e){}" +
+            "      }" +
             "      m.classList.remove('is-visible');" +
             "      m.setAttribute('aria-hidden','true');" +
             "      m.style.setProperty('display','none','important');" +
             "    }" +
             "  }" +
-            "  hideVip();" +
-            "  setInterval(hideVip,800);" +
+            "  killVip();" +
+            "  if(window.MutationObserver && document.documentElement){" +
+            "    try{" +
+            "      new MutationObserver(killVip).observe(document.documentElement,{attributes:true,childList:true,subtree:true});" +
+            "    }catch(e){}" +
+            "  }" +
+            "  setInterval(killVip,500);" +
             "})();" +
             "</script>";
 
@@ -214,14 +224,28 @@ public class MainActivity extends Activity {
         if (request == null || request.getUrl() == null) return null;
         Uri uri = request.getUrl();
         String host = uri.getHost();
-        if (host == null || !host.toLowerCase().contains("playerembcanais.com")) {
-            return null;
-        }
+        if (host == null) return null;
 
-        Map<String, String> reqHeaders = request.getRequestHeaders();
-        String accept = reqHeaders != null ? reqHeaders.get("Accept") : null;
-        if (accept == null || !accept.toLowerCase().contains("text/html")) {
-            return null;
+        String lowerHost = host.toLowerCase();
+        boolean isTargetPlayer = lowerHost.contains("playerembcanais.com")
+                || lowerHost.contains("embedcanaisdetv.xyz")
+                || lowerHost.contains("embcanais");
+        if (!isTargetPlayer) return null;
+
+        String path = uri.getPath();
+        if (path != null) {
+            String lowerPath = path.toLowerCase();
+            if (lowerPath.endsWith(".m3u8") || lowerPath.endsWith(".ts")
+                    || lowerPath.endsWith(".m4s") || lowerPath.endsWith(".mp4")
+                    || lowerPath.endsWith(".js") || lowerPath.endsWith(".css")
+                    || lowerPath.endsWith(".png") || lowerPath.endsWith(".jpg")
+                    || lowerPath.endsWith(".jpeg") || lowerPath.endsWith(".gif")
+                    || lowerPath.endsWith(".webp") || lowerPath.endsWith(".svg")
+                    || lowerPath.endsWith(".ico") || lowerPath.endsWith(".woff")
+                    || lowerPath.endsWith(".woff2") || lowerPath.endsWith(".ttf")
+                    || lowerPath.endsWith(".json") || lowerPath.endsWith(".map")) {
+                return null;
+            }
         }
 
         HttpURLConnection conn = null;
@@ -232,14 +256,28 @@ public class MainActivity extends Activity {
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(8000);
 
+            boolean hasUserAgent = false;
+            boolean hasReferer = false;
+            Map<String, String> reqHeaders = request.getRequestHeaders();
             if (reqHeaders != null) {
                 for (Map.Entry<String, String> entry : reqHeaders.entrySet()) {
                     String k = entry.getKey();
                     if (k == null) continue;
                     String lower = k.toLowerCase();
                     if ("accept-encoding".equals(lower) || "host".equals(lower)) continue;
+                    if ("user-agent".equals(lower)) hasUserAgent = true;
+                    if ("referer".equals(lower)) hasReferer = true;
                     conn.setRequestProperty(k, entry.getValue());
                 }
+            }
+
+            if (!hasUserAgent) {
+                conn.setRequestProperty("User-Agent",
+                        "Mozilla/5.0 (Linux; Android 12; SmartTV) AppleWebKit/537.36 " +
+                        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+            }
+            if (!hasReferer) {
+                conn.setRequestProperty("Referer", "https://embedcanaisdetv.xyz/");
             }
 
             String cookie = CookieManager.getInstance().getCookie(uri.toString());
@@ -263,13 +301,26 @@ public class MainActivity extends Activity {
             in.close();
 
             String html = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+
             String lowerHtml = html.toLowerCase();
-            int bodyEnd = lowerHtml.lastIndexOf("</body>");
-            String modifiedHtml;
-            if (bodyEnd != -1) {
-                modifiedHtml = html.substring(0, bodyEnd) + VIP_BLOCK_INJECTION + html.substring(bodyEnd);
+            int headIdx = lowerHtml.indexOf("<head");
+            if (headIdx != -1) {
+                int headClose = lowerHtml.indexOf(">", headIdx);
+                if (headClose != -1) {
+                    html = html.substring(0, headClose + 1) + VIP_BLOCK_STYLE + html.substring(headClose + 1);
+                } else {
+                    html = VIP_BLOCK_STYLE + html;
+                }
             } else {
-                modifiedHtml = html + VIP_BLOCK_INJECTION;
+                html = VIP_BLOCK_STYLE + html;
+            }
+
+            lowerHtml = html.toLowerCase();
+            int bodyEnd = lowerHtml.lastIndexOf("</body>");
+            if (bodyEnd != -1) {
+                html = html.substring(0, bodyEnd) + VIP_BLOCK_SCRIPT + html.substring(bodyEnd);
+            } else {
+                html = html + VIP_BLOCK_SCRIPT;
             }
 
             Map<String, String> respHeaders = new HashMap<>();
@@ -297,7 +348,7 @@ public class MainActivity extends Activity {
                     200,
                     "OK",
                     respHeaders,
-                    new ByteArrayInputStream(modifiedHtml.getBytes(StandardCharsets.UTF_8))
+                    new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8))
             );
         } catch (Exception ignored) {
             return null;
